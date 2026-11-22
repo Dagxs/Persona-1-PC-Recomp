@@ -50,6 +50,18 @@ static DWORD WINAPI tee(LPVOID pipe) {
 
 static void tee_stderr(void) {
     console = GetStdHandle(STD_ERROR_HANDLE);
+    if (!console || console == INVALID_HANDLE_VALUE || GetFileType(console) == FILE_TYPE_UNKNOWN) {
+        // a window-only build (no console of its own): started from a terminal, write there too;
+        // otherwise game.log alone
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            freopen("CONOUT$", "w", stdout);
+            freopen("CONOUT$", "w", stderr);
+            console = GetStdHandle(STD_ERROR_HANDLE);
+        } else {
+            if (freopen("game.log", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+            return;
+        }
+    }
     if (GetFileType(console) != FILE_TYPE_CHAR) return;          // already going to a file (tests)
     logfile = CreateFileA("game.log", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
     if (logfile == INVALID_HANDLE_VALUE) return;

@@ -4,6 +4,9 @@
 #   kind msg     : a dialogue-interpreter message (16 px font), redirected like msg_text.bin
 #   (the Japanese may be given as hex:bytes where the font table has no single character for a glyph)
 #   kind inplace : a 16 px string other code copies into a message; English in its own bytes
+#   kind row     : a small-font menu row (settings screens) drawn proportionally: the Japanese row
+#                  as written (hex), the English words separated by | (each starts where the
+#                  matching Japanese word started; one word may stand for several)
 #   kind cells:N : a small-font label of N cells written into a menu map; replaced in place
 #                  (padded with spaces; it must fit in N cells)
 # kind	japanese	english
@@ -17,3 +20,47 @@ inplace	攻撃<FF01>	Atk<FF01>
 inplace	命中<FF01>	Hit<FF01>
 inplace	防御<FF01>	Def<FF01>
 inplace	回避<FF01>	Eva<FF01>
+row	hex:0e4d13020a032308	Settings
+row	hex:0073a15fcc87005e96cc8f	Text speed
+row	hex:0054537f8f540e4d1302	Window settings
+row	hex:000056cc6570a197	Automap
+row	hex:005c547f8f	Sound
+row	hex:0000005b7f657ccc780e4d1302	Controller settings
+row	hex:0056cc65795790cc0e4d1302	Auto recovery
+row	hex:90657a0e4d1302	Battle settings
+row	hex:56cc6590657a0e4d1302	Auto battle
+row	hex:0090657a5b707f8f0b020c4f030608162e	Confirm battle commands
+row	hex:90657a73a15fcc875e96cc8f	Battle text speed
+row	hex:00000090657a54537f8f54526773cc5da47f	Battle window animation
+row	hex:90657a526773cc5da47f	Battle animation
+row	hex:000000000d2900000c1502	On | Off
+row	hex:0000001c120300001a24020000150c	Normal | Fast | Off
+row	hex:000000615397c10000615397c2	Type 1 | Type 2
+row	hex:6d79cc00000a130200	Free | Fixed
+row	hex:0000746a787a005e647b56	Mono | Stereo
+row	hex:57cc607a021100070508	Remember cursor
+row	hex:094d1302	Confirm
+row	hex:00000058a27f5f7a	Cancel
+row	hex:00005b707f8f2f222e00263f390c	Command menu
+row	hex:00000056cc7a58a27f5f7a	Cancel all
+row	hex:00000056cc6570a19700263f390c	Automap
+row	hex:8e917a526678538800263f390c	Devil analyze
+row	hex:0000094d1302ca1a150dca010929	Confirm/Talk/Open
+row	hex:000000977b5375cc0211272e	Party list
+row	hex:0000567f78537f6e7a97	Online help
+row	hex:00000013070211272e	Enemy list
+row	hex:000f030b58cc0211272e	Controls
+row	hex:000090657a5b7f6d9b83	Battle config
+row	hex:0000001d020a03023d03002030	Strafe right
+row	hex:001d020a03023d03001b3928	Strafe left
+row	hex:11220200263f390c	Show place name
+row	hex:00000054537f8f54090c	Hide window
+row	hex:06083d1d2e0a03	Change angle
+row	hex:372e100270a19700263f390c	Full map
+row	hex:5b707f8f0608162e	Confirm cmds
+row	hex:54537f8f5400526773	Window anim.
+row	hex:000d2900000c1502	On | Off
+row	hex:1a24020000050f02000000150c	Fast | Slow | Off
+row	hex:525364723c06021c08000000000000987a60663c06021c08	With items | With Persona
+row	hex:5e80987a5780cc808f2f01281f0e2e	No spell cards
+row	hex:5e80987a5780cc808f82c081fa	Delete spell card

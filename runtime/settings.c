@@ -25,6 +25,13 @@ static void path_of(char *out, size_t cap) {
     snprintf(out, cap, "%s", path_settings());
 }
 
+static int language_chosen;     // settings.ini names a language (else English once it is installed)
+
+// a fresh install (no language saved yet) plays in English when the English patch is there
+void settings_default_language(void) {
+    if (!language_chosen && settings_english_available()) cfg.language = LANG_ENGLISH;
+}
+
 void settings_load(void) {
     char path[512], line[256];
     path_of(path, sizeof path);
@@ -35,11 +42,13 @@ void settings_load(void) {
         *eq = 0;
         for (int k = 0; k < NFIELDS; k++)
             if (!strcmp(line, FIELDS[k].key)) {
+                if (FIELDS[k].val == &cfg.language) language_chosen = 1;
                 int v = atoi(eq + 1);
                 *FIELDS[k].val = v < FIELDS[k].lo ? FIELDS[k].lo : v > FIELDS[k].hi ? FIELDS[k].hi : v;
             }
     }
     if (f) fclose(f);
+    settings_default_language();
     // test overrides (not saved)
     if (getenv("P1_RENDER_SCALE")) cfg.render_scale = atoi(getenv("P1_RENDER_SCALE"));
     if (getenv("P1_LANG")) cfg.language = !strcmp(getenv("P1_LANG"), "en") ? LANG_ENGLISH : LANG_JAPANESE;

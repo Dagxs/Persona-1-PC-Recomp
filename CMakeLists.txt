@@ -32,6 +32,12 @@ target_link_libraries(persona1 PRIVATE ${SDL3_LIB} m)
 if(WIN32)
   # deep guest call chains run on the host stack
   target_link_options(persona1 PRIVATE -Wl,--stack,67108864)
+  # a window-only program: no console window (messages go to game.log; runtime/crashlog.c).
+  # -DP1_CONSOLE=ON brings the console back for debugging.
+  option(P1_CONSOLE "open a console window beside the game" OFF)
+  if(NOT P1_CONSOLE)
+    target_link_options(persona1 PRIVATE -mwindows)
+  endif()
   add_custom_command(TARGET persona1 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SDL3_ROOT}/bin/SDL3.dll $<TARGET_FILE_DIR:persona1>)
 endif()

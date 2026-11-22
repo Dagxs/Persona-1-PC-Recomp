@@ -230,10 +230,10 @@ def names(repo, out, img):
         blob += struct.pack('<IH', a, len(b)) + b
     open(os.path.join(out, 'names.bin'), 'wb').write(bytes(blob))
     print(f'names: {len(patches)} names')
-    sf_names(repo, out, full)
+    sf_names(repo, out, full, menu_text(img, 'rows'))
 
 
-def sf_names(repo, out, full):
+def sf_names(repo, out, full, rows=()):
     """sf_names.bin: the menus' proportional small font (runtime/vwf_menu.c). The menus write a
     name's ten-glyph head into a background map (TileMapWriteRow); the runtime finds the whole
     name - by the head's address in the name tables, or by its bytes when only one name has that
@@ -259,6 +259,9 @@ def sf_names(repo, out, full):
     blob = bytearray(b'P1SF') + metrics + struct.pack('<I', len(full))
     for a, head, whole in full:
         blob += struct.pack('<I', a) + bytes(head) + bytes([len(whole)]) + bytes(whole)
+    blob += b'LBLS' + struct.pack('<I', len(rows))
+    for ja, en in rows:
+        blob += bytes([len(ja)]) + ja + bytes([len(en)]) + en
     open(os.path.join(out, 'sf_names.bin'), 'wb').write(bytes(blob))
     shared = sum(1 for v in seen.values() if len(v) > 1)
     print(f'sf_names: {len(full)} names, {shared} heads shared by different names')
@@ -495,16 +498,33 @@ def name_labels(repo, cd, out):
 def menu_text(img, kind):
     """tools/menu_text.tsv: this project's English for menu text the translation leaves in
     Japanese. kind 'msg' -> {PC address: English bytes} for msg_text.bin; kind 'cells' ->
-    [(PC address, bytes)] in-place small-font labels for names.bin."""
+    [(PC address, bytes)] in-place small-font labels for names.bin; kind 'rows' -> [(Japanese row,
+    English row)] small-font menu rows drawn proportionally (sf_names.bin label block): each
+    '|'-separated English word starts at the cell of the matching Japanese word."""
     import etext
     import toolbelt
     mem = bytes(img.mem)
-    msgs, cells = {}, []
+    msgs, cells, rows = {}, [], []
     for line in open(os.path.join(HERE, 'menu_text.tsv'), encoding='utf-8'):
         if line.startswith('#') or not line.strip():
             continue
         k, ja, en = line.rstrip(chr(10)).split(chr(9))
         jb = bytes.fromhex(ja[4:]) if ja.startswith('hex:') else etext.encode(ja, end=None)
+        if k == 'row':                      # matched by its bytes at runtime, wherever it is
+            starts = [i for i in range(len(jb)) if jb[i] and (i == 0 or not jb[i - 1])]
+            words = [w.strip() for w in en.split('|')]
+            if len(words) > len(starts) or len(jb) > 48:
+                sys.exit(f'menu text: {en!r} has more words than {ja}')
+            if mem.find(jb) < 0:
+                print(f'menu text: not in Persona.exe: {ja}')
+            # the game may write a row from its first word on, past its leading spaces: both forms
+            lead = len(jb) - len(jb.lstrip(bytes(1)))
+            for skip in sorted({0, lead}):
+                eb = bytearray()
+                for cell, w in zip(starts, words):
+                    eb += bytes([0xfe, cell - skip]) + bytes(toolbelt.smallfont_char(c) for c in w)
+                rows.append((jb[skip:], bytes(eb)))
+            continue
         hits = []
         i = mem.find(jb)
         while i >= 0:
@@ -531,7 +551,7 @@ def menu_text(img, kind):
                 sys.exit(f'menu text: {en!r} is longer than {n} cells')
             eb += bytes(n - len(eb))
             cells += [(img.base + i, eb) for i in hits]
-    return msgs if kind == 'msg' else cells
+    return msgs if kind == 'msg' else rows if kind == 'rows' else cells
 
 def msg_text(repo, out, img):
     """msg_text.bin: English for the messages the PS1 overlays ADV, DNG and S2D keep in their own

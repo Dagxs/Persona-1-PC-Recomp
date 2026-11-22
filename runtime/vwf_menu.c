@@ -29,18 +29,20 @@ static int sf_log;          // P1_SFLOG: log the rows found and drawn
 #define HEAD       10
 #define NGLYPH     215           // one bank of the small font (base = bank * 215)
 #define MAXROWS    512
-#define MAXTEXT    64
+#define MAXTEXT    96
+#define KEYMAX     48            // a menu label row (labels below) is matched on up to this many cells
+#define AT_CELL    0xfe          // in a label's text: the next byte is the cell its word starts at
 
-struct name { uint32_t addr; uint8_t head[HEAD], hlen, len; uint8_t text[MAXTEXT]; };
-static struct name *names;
-static int nnames;
+struct name { uint32_t addr; uint8_t head[KEYMAX], hlen, len, label; uint8_t text[MAXTEXT]; };
+static struct name *names, *labels;
+static int nnames, nlabels;
 static uint8_t metric[NGLYPH];   // left << 4 | width (0 = blank)
 
 struct row {
     uint32_t dst;                // guest address of the first cell
     uint16_t count, n;           // the field (cells) and the cells written
     int32_t base;
-    uint16_t vals[HEAD];
+    uint16_t vals[KEYMAX];
     const struct name *name;
 };
 static struct row rows[MAXROWS];
@@ -64,6 +66,20 @@ void sf_names_load(void) {
         while (m->hlen < HEAD && m->head[m->hlen] != 0xff) m->hlen++;
         if (m->len) nnames++;
     }
+    // menu label rows (tools/menu_text.tsv kind "row"): "LBLS", u32 count, {u8 key length, key
+    // (the Japanese row as written, up to its FF), u8 text length, text (small-font codes; AT_CELL n
+    // starts the next word at cell n)}
+    uint32_t nl = 0;
+    if (fread(magic, 1, 4, f) == 4 && !memcmp(magic, "LBLS", 4) && fread(&nl, 4, 1, f) == 1 && nl <= 1024) {
+        labels = calloc(nl ? nl : 1, sizeof *labels);
+        for (uint32_t k = 0; labels && k < nl; k++) {
+            struct name *m = &labels[nlabels];
+            if (fread(&m->hlen, 1, 1, f) != 1 || m->hlen > KEYMAX || fread(m->head, 1, m->hlen, f) != m->hlen) break;
+            if (fread(&m->len, 1, 1, f) != 1 || m->len > MAXTEXT || fread(m->text, 1, m->len, f) != m->len) break;
+            m->label = 1;
+            if (m->hlen && m->len) nlabels++;
+        }
+    }
     fclose(f);
     sf_log = getenv("P1_SFLOG") != NULL;
     if (rt_trace || sf_log) fprintf(stderr, "menu names: %d\n", nnames);
@@ -86,6 +102,19 @@ static const struct name *find_name(uint32_t src) {
     return hit;
 }
 
+// a menu label row: the whole row as written, up to its FF
+static const struct name *find_label(uint32_t src, int written) {
+    if (written > KEYMAX) return 0;
+    for (int k = 0; k < nlabels; k++) {
+        const struct name *m = &labels[k];
+        if (m->hlen != written) continue;
+        int i = 0;
+        while (i < written && RD8(src + (uint32_t)i) == m->head[i]) i++;
+        if (i == written) return m;
+    }
+    return 0;
+}
+
 // TileMapWriteRow's entry (ecx src, edx dst, [esp+4] base, [esp+8] count): remember name rows
 void sf_record(void) {
     uint32_t src = ECX, dst = EDX;
@@ -96,10 +125,16 @@ void sf_record(void) {
     while (written < count && RD8(src + written) != 0xff) written++;
     uint32_t end = dst + 2u * written;
     for (int k = 0; k < MAXROWS; k++)       // a write over a remembered row retires it
-        if (rows[k].dst && rows[k].dst < end && dst < rows[k].dst + 2u * rows[k].count) rows[k].dst = 0;
+        if (rows[k].dst && rows[k].dst < end && dst < rows[k].dst + 2u * rows[k].n) rows[k].dst = 0;
     const struct name *m = find_name(src);
+    if (!m) m = find_label(src, written);
+    if (!m && sf_log && getenv("P1_SFROWS")) {          // test: every row no table knows
+        fprintf(stderr, "sf_row: src %08x count %u:", src, count);
+        for (int i = 0; i < written && i < 48; i++) fprintf(stderr, " %02x", RD8(src + (uint32_t)i));
+        fprintf(stderr, "\n");
+    }
     if (!m) return;
-    if (sf_log && getenv("P1_SFSWAP")) {            // test: draw another name (by index) in its place
+    if (!m->label && sf_log && getenv("P1_SFSWAP")) {            // test: draw another name (by index) in its place
         int k = atoi(getenv("P1_SFSWAP"));
         if (k >= 0 && k < nnames) m = &names[k];
     }
@@ -110,12 +145,12 @@ void sf_record(void) {
     struct row *r = &rows[slot];
     r->dst = dst; r->count = count; r->base = base; r->name = m;
     r->n = 0;
-    while (r->n < count && r->n < HEAD) {
+    while (r->n < count && r->n < (m->label ? KEYMAX : HEAD)) {
         uint8_t c = RD8(src + r->n);
         if (c == 0xff) break;
         r->vals[r->n++] = (uint16_t)(c + base);
     }
-    if (count > HEAD && r->n == HEAD) r->dst = 0;    // a wider field than a name's: not a name row
+    if (!m->label && count > HEAD && r->n == HEAD) r->dst = 0;   // a wider field than a name's: not a name row
     if (sf_log && r->dst) {
         extern uint8_t vwf_name_ascii[256];
         char t[MAXTEXT + 1];
@@ -197,6 +232,43 @@ static void draw_row(const struct bgdraw *d, const struct row *r, int x, int y) 
     }
 }
 
+// a label row: each word at the cell its Japanese word started at, proportional, squeezed only when
+// wider than the room up to the next word (or the row's end)
+static void draw_label(const struct bgdraw *d, const struct row *r, int x, int y, int limit) {
+    const struct name *m = r->name;
+    int y0 = y, y1 = y + d->cellh, v0 = 0;
+    if (y0 < d->clipy) { v0 = d->clipy - y0; y0 = d->clipy; }
+    if (y1 > d->clipy + d->cliph) y1 = d->clipy + d->cliph;
+    if (y1 <= y0) return;
+    int v1 = v0 + (y1 - y0);
+    for (int i = 0; i < m->len;) {
+        int cell = 0;
+        if (m->text[i] == AT_CELL && i + 1 < m->len) { cell = m->text[i + 1]; i += 2; }
+        int j = i;                                           // the word: up to the next AT_CELL
+        while (j < m->len && m->text[j] != AT_CELL) j++;
+        int next = j + 1 < m->len ? m->text[j + 1] : limit;
+        int room = (next - cell) * d->cellw - (j < m->len ? 4 : 0);
+        int w = 0;
+        for (int k = i; k < j; k++) w += advance(m->text[k], 1, 4);
+        w -= 1;
+        int pen = 0, wx = x + cell * d->cellw;
+        for (int k = i; k < j; k++) {
+            uint8_t code = m->text[k];
+            int a = advance(code, 1, 4);
+            if (code < NGLYPH && metric[code]) {
+                int left = metric[code] >> 4, wd = metric[code] & 15;
+                int gx0 = wx + (w > room && room > 0 ? pen * room / w : pen);
+                int gx1 = wx + (w > room && room > 0 ? (pen + wd) * room / w : pen + wd);
+                if (gx1 <= gx0) gx1 = gx0 + 1;
+                if (gx0 >= d->clipx && gx1 <= d->clipx + d->clipw)
+                    quad(d, gx0, gx1, y0, y1, (uint32_t)(code + r->base), left, left + wd, v0, v1);
+            }
+            pen += a;
+        }
+        i = j;
+    }
+}
+
 // GsSortFastBg's entry (ecx GsBG, edx GsOT, [esp+4] otz): 1 = drawn here (with the original)
 int sf_sort(void) {
     static int busy;
@@ -218,9 +290,15 @@ int sf_sort(void) {
     for (int k = 0; k < MAXROWS; k++) {
         struct row *r = &rows[k];
         if (!r->dst || r->dst < idx || r->dst + 2u * r->n > idx_end || (r->dst - idx) & 1) continue;
-        int same = 1;
-        for (int i = 0; i < r->n && same; i++) same = RD16(r->dst + 2u * i) == r->vals[i];
+        // the cells still hold the row - or all of it moved to another colour bank (a menu
+        // highlights its selected row by rewriting the cells with another base): follow it
+        int delta = (int)RD16(r->dst) - (int)r->vals[0], same = delta % NGLYPH == 0;
+        for (int i = 0; i < r->n && same; i++) same = (int)RD16(r->dst + 2u * i) == (int)r->vals[i] + delta;
         if (!same) { r->dst = 0; continue; }
+        if (delta) {
+            r->base += delta;
+            for (int i = 0; i < r->n; i++) r->vals[i] = (uint16_t)(r->vals[i] + delta);
+        }
         mine[nmine++] = k;
     }
     if (!nmine) return 0;
@@ -245,12 +323,24 @@ int sf_sort(void) {
         sy = ((sy % th) + th) % th;
         if (sx >= d.clipw + d.cellw) sx -= tw;
         if (sy >= d.cliph + d.cellh) sy -= th;
-        draw_row(&d, r, d.clipx + sx, d.clipy + sy);
+        if (r->name->label) {
+            // the room: the row's field, but not past the next remembered row on the same line
+            // (a settings label and its options are two rows)
+            int limit = r->n > r->count ? r->n : r->count;
+            uint32_t line = (r->dst - idx) / 2u / (uint32_t)ncw;
+            for (int o = 0; o < nmine; o++) {
+                const struct row *q = &rows[mine[o]];
+                if (q->dst > r->dst && (q->dst - idx) / 2u / (uint32_t)ncw == line && (int)(q->dst - r->dst) / 2 < limit)
+                    limit = (int)(q->dst - r->dst) / 2;
+            }
+            draw_label(&d, r, d.clipx + sx, d.clipy + sy, limit);
+        }
+        else draw_row(&d, r, d.clipx + sx, d.clipy + sy);
         if (sf_log) fprintf(stderr, "sf_sort: bg %08x row %08x at %d,%d (%d glyphs)\n", bg, r->dst, d.clipx + sx, d.clipy + sy, r->name->len);
     }
 
     // the layer itself, with the rows' cells hidden
-    static uint16_t saved[MAXROWS][HEAD];
+    static uint16_t saved[MAXROWS][KEYMAX];
     for (int j = 0; j < nmine; j++) {
         const struct row *r = &rows[mine[j]];
         for (int i = 0; i < r->n; i++) { saved[j][i] = RD16(r->dst + 2u * i); WR16(r->dst + 2u * i, 0xffff); }

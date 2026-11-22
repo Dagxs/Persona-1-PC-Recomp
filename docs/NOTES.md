@@ -140,6 +140,15 @@ translation's docs (third_party/persona-translation/docs) usually describe the s
   msg_text.bin with the translation's layout (choices.py); the layout bytes go in names.bin. Seen
   in the opening (Bet on Mark / Bet on Brown). The config screen's option words (はやい/おそい/なし, する/しない) and the
   heal-mode labels are still Japanese (their layout is by fixed cells).
+- Settings screens (CONFIG and its sub-screens, key list): small-font rows in Persona.exe the
+  translation does not cover; tools/menu_text.tsv kind "row" gives each English word the cell its
+  Japanese word started at, and vwf_menu.c draws them proportionally (labels block of
+  sf_names.bin; a row is matched by its bytes, written from its start or past its leading spaces;
+  a row whose cells move to another colour bank - the highlighted option - is followed; a label
+  stops where the next row on its line starts).
+- Window-only build (-mwindows, CMake option P1_CONSOLE=ON for a console): messages go to
+  game.log, or to the terminal the program was started from. A fresh install (no language in
+  settings.ini) plays in English when the patch is there.
 - Name entry (the PS1 patch's src/asm/name): keyboard grid `0x5d8940` (4 pages x 6 x 10 u16 glyphs;
   page 2 = A-Z | a-z), sprite layout table `0x5d8558` (the PS1 NAME.BIN 0x3F28 table, identical),
   page byte `0x657f98`, caret column / row `0x657fd0` / `0x657fd2`, keyboard draw `0x53b540`,
