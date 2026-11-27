@@ -182,6 +182,8 @@ int main(int argc, char **argv) {
     const char *exe = path_exe();
     load_image(exe);
     english_boot();       // Language = English: data/en overlay, script tables, dialogue engine
+    extern void discord_start(void);
+    discord_start();      // Discord status (discord.c; off in the launcher's settings)
     build_code_map();
     win32_init(argc, argv);
     fpu_init();

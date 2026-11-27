@@ -292,6 +292,7 @@ extern int vwf_btl_on;
 extern int vwf_menu_on;
 void sf_record(void);
 int sf_sort(void);
+void discord_note_layer(uint32_t bg, uint32_t caller);
 void sf_insert(int copy);
 void name_save_compact(void);
 int name_complete(void);

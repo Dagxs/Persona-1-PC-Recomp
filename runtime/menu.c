@@ -14,7 +14,7 @@
 #define CW 960
 #define CH 720
 
-enum { IT_FULLSCREEN, IT_SCALE, IT_RENDER, IT_INTEGER, IT_FILTER, IT_VSYNC, IT_PAD, IT_VOLUME, IT_LANGUAGE, IT_TEXTSPEED, IT_LAUNCHER,
+enum { IT_FULLSCREEN, IT_SCALE, IT_RENDER, IT_INTEGER, IT_FILTER, IT_VSYNC, IT_PAD, IT_VOLUME, IT_LANGUAGE, IT_TEXTSPEED, IT_LAUNCHER, IT_DISCORD,
        IT_GO, IT_QUIT, IT_COUNT };
 
 static const char *label(int it, int launcher) {
@@ -30,6 +30,7 @@ static const char *label(int it, int launcher) {
     case IT_LANGUAGE: return "Language";
     case IT_TEXTSPEED: return "English text speed";
     case IT_LAUNCHER: return "Launcher at startup";
+    case IT_DISCORD: return "Discord status";
     case IT_GO: return !launcher ? "Resume" : game_installed() ? "Play" : "Install from disc image...";
     default: return launcher ? "Quit" : "Quit game";
     }
@@ -58,6 +59,7 @@ static void value(int it, char *out, size_t cap) {
     }
     case IT_TEXTSPEED: snprintf(out, cap, "%s", cfg.text_speed == 1 ? "Original (1 letter per frame)" : cfg.text_speed == 2 ? "Fast (2 per frame)" : "Faster (3 per frame)"); break;
     case IT_LAUNCHER: snprintf(out, cap, "%s", cfg.show_launcher ? "Show" : "Skip"); break;
+    case IT_DISCORD: snprintf(out, cap, "%s", cfg.discord ? "On" : "Off"); break;
     default: out[0] = 0;
     }
 }
@@ -83,6 +85,7 @@ static int change(int it, int dir) {
         return 1;
     case IT_TEXTSPEED: cfg.text_speed = (cfg.text_speed - 1 + dir + 3) % 3 + 1; return 1;
     case IT_LAUNCHER: cfg.show_launcher = !cfg.show_launcher; return 1;
+    case IT_DISCORD: cfg.discord = !cfg.discord; return 1;
     default: return 0;
     }
 }

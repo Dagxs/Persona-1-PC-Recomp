@@ -8,7 +8,7 @@
 
 struct settings cfg = {
     .fullscreen = 0, .window_scale = 2, .render_scale = 1, .integer_scale = 0, .smooth = 0, .vsync = 1,
-    .pad_japanese = 0, .volume = 100, .language = LANG_JAPANESE, .text_speed = 1, .show_launcher = 1,
+    .pad_japanese = 0, .volume = 100, .language = LANG_JAPANESE, .text_speed = 1, .show_launcher = 1, .discord = 1,
 };
 
 static const struct { const char *key; int *val; int lo, hi; } FIELDS[] = {
@@ -17,7 +17,7 @@ static const struct { const char *key; int *val; int lo, hi; } FIELDS[] = {
     { "integer_scale", &cfg.integer_scale, 0, 1 }, { "smooth", &cfg.smooth, 0, 1 },
     { "vsync", &cfg.vsync, 0, 1 }, { "pad_japanese", &cfg.pad_japanese, 0, 1 },
     { "volume", &cfg.volume, 0, 100 }, { "language", &cfg.language, 0, 1 }, { "text_speed", &cfg.text_speed, 1, 3 },
-    { "show_launcher", &cfg.show_launcher, 0, 1 },
+    { "show_launcher", &cfg.show_launcher, 0, 1 }, { "discord", &cfg.discord, 0, 1 },
 };
 #define NFIELDS (int)(sizeof FIELDS / sizeof FIELDS[0])
 

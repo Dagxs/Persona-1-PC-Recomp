@@ -149,6 +149,12 @@ translation's docs (third_party/persona-translation/docs) usually describe the s
 - Window-only build (-mwindows, CMake option P1_CONSOLE=ON for a console): messages go to
   game.log, or to the terminal the program was started from. A fresh install (no language in
   settings.ini) plays in English when the patch is there.
+- Discord status (runtime/discord.c, launcher setting "Discord status", application id
+  1575694828543676518): the local IPC pipe (\.\pipe\discord-ipc-N, {op, length, JSON} frames;
+  handshake then SET_ACTIVITY) on its own thread. The scene comes from the map layers the frame
+  draws (GsSortFastBg's GsBG: dungeon `0x573e48`.., story maps `0x594478`.., town `0x5a8ab8`..,
+  the name screen's callers `0x538000`..`0x53c000`) and, for battle and movies, from the code the
+  main thread runs. The large image is the application's art asset named "cover".
 - Name entry (the PS1 patch's src/asm/name): keyboard grid `0x5d8940` (4 pages x 6 x 10 u16 glyphs;
   page 2 = A-Z | a-z), sprite layout table `0x5d8558` (the PS1 NAME.BIN 0x3F28 table, identical),
   page byte `0x657f98`, caret column / row `0x657fd0` / `0x657fd2`, keyboard draw `0x53b540`,

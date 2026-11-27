@@ -15,6 +15,7 @@ struct settings {
     int language;        // LANG_*
     int text_speed;      // English dialogue characters per frame: 1 original, 2 fast, 3 faster
     int show_launcher;   // show the launcher before the game starts
+    int discord;         // show what the player is doing on their Discord profile (discord.c)
 };
 
 extern struct settings cfg;

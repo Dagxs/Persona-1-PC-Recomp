@@ -539,7 +539,8 @@ PATCHES[0x52f2c0] = ['if (vwf_btl_on) { vwf_btl_str16(); ESP += 4u; return; }',
 # GsSortFastBg, which draws the background maps the rows are written into.
 PATCHES[0x421490] = ['if (vwf_menu_on) sf_record();',
                      'R[0] = (uint32_t)(RD32((uint32_t)(R[4] + 0x8u)));']
-PATCHES[0x5496d0] = ['if (vwf_menu_on && sf_sort()) { ESP += 8u; return; }',
+PATCHES[0x5496d0] = ['discord_note_layer(ECX, RD32(ESP));  /* where the player is: runtime/discord.c */',
+                     'if (vwf_menu_on && sf_sort()) { ESP += 8u; return; }',
                      '{ uint32_t r = op_sub(R[4], 0x74u, 32); R[4] = (uint32_t)(r); }']
 # The overlays' own messages (runtime/msg_text.c): the interpreters' per-glyph read
 for a in (0x478f42, 0x420c05, 0x4e1a45):
