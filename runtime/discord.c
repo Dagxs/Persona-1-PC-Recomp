@@ -18,6 +18,9 @@
 
 #define APP_ID "1575694828543676518"
 
+// <windows.h> defines LANG_ENGLISH as a Windows language id: keep the game's own value
+static const int game_english = LANG_ENGLISH;
+
 #ifdef _WIN32
 #include <windows.h>
 
@@ -114,10 +117,10 @@ static int discord_thread(void *arg) {
                  "\"assets\":{\"large_image\":\"cover\",\"large_text\":\"Megami Ibunroku Persona (PC, 1999)\"}}},"
                  "\"nonce\":\"%d\"}",
                  (unsigned long)GetCurrentProcessId(), scene,
-                 cfg.language == LANG_ENGLISH ? "English" : "Japanese", start, ++nonce);
+                 cfg.language == game_english ? "English" : "Japanese", start, ++nonce);
         if (send_frame(1, json)) {
             sent = scene;
-            fprintf(stderr, "discord: %s\n", scene);
+            fprintf(stderr, "discord: %s (%s)\n", scene, cfg.language == game_english ? "English" : "Japanese");
         }
     }
     return 0;
