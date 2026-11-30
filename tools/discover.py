@@ -173,7 +173,16 @@ class Discovery:
                 a += i.size
 
     # ------------------------------------------------------------ heuristics
-    def plausible_start(self, a, aligned=True):
+    def covered(self, a):
+        """Is byte a part of an instruction decoded so far?"""
+        for p in range(a - 15, a + 1):
+            if p in self.insns:
+                i = self.dis(p)
+                if i is not None and p + i.size > a:
+                    return True
+        return False
+
+    def plausible_start(self, a, aligned=True, data_ref=False):
         """Does a look like the first instruction of a function (not mid-instruction, not data)?
         aligned: require MSVC's 16-byte function alignment (for seeds nothing points at)."""
         if not self.img.in_code(a) or a in self.table_bytes:
@@ -186,6 +195,7 @@ class Discovery:
         # a function placed right after a switch's jump table: the dword before it is a code address
         # (0x4f9d00, called through a pointer when escaping a battle)
         boundary = boundary or (a % 16 == 0 and self.img.in_code(self.img.u32(a - 4)))
+        boundary = boundary or data_ref     # checked by run()'s last data pass instead
         if not boundary or (aligned and a % 16 != 0):
             return False
         if self.img.u8(a) in (0x90, 0xcc, 0x00):
@@ -230,6 +240,15 @@ class Discovery:
                 self.entries.add(v)
             self.data_ptrs |= set(v for v in new if v in cands)
             self.explore(sorted(new))
+        # last data pass, once the reachable code is decoded: a 16-aligned address a data table points
+        # at, with neither it nor the byte before it inside any decoded instruction, is a function after
+        # data the boundary test cannot see (0x51e740, a battle action handler after a switch's byte
+        # index table). Run last so a number that merely points into code is inside known code by now.
+        late = sorted(v for v in cands if v not in self.entries and v % 16 == 0 and self.img.in_code(v)
+                      and not self.covered(v - 1) and not self.covered(v) and self.plausible_start(v, aligned=False, data_ref=True))
+        self.entries.update(late)
+        self.data_ptrs |= set(late)
+        self.explore(late)
         # gap seeds: aligned starts after padding that nothing references (dead code or computed calls)
         gaps = []
         for b, e in img.code:

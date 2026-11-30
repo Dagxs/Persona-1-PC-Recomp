@@ -15,3 +15,4 @@
 523460   # table 5c47dc
 553538   # CRT helper, address pushed at 553564 (handler)
 4f9d00   # after a jump table; called when escaping a battle (call eax at 4f728c)
+51e740   # after a switch byte table; battle action handler (table 5b618c), crashed in battle
