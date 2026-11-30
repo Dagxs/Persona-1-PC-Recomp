@@ -189,7 +189,7 @@ class Discovery:
             return False
         # trial decode along the fall-through path: no instruction MSVC never emits, ends in ret/jmp
         p = a
-        for _ in range(64):
+        for _ in range(1024):
             i = self.dis(p)
             if i is None or i.mnemonic in JUNK or p in self.table_bytes:
                 return False

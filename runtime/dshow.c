@@ -201,6 +201,7 @@ static uint32_t mc_Run(const uint32_t *a) {
 }
 static uint32_t mc_Pause(const uint32_t *a) {
     struct graph *g = G(a[0]);
+    DSLOG("ds %s Pause\n", g->name);
     g->pos_frame = position(g);
     if (g->stream) SDL_ClearAudioStream(g->stream);
     g->state = ST_PAUSED;
@@ -229,7 +230,11 @@ static uint32_t me_GetEvent(const uint32_t *a) {
 }
 static int finished(void *p) {
     struct graph *g = p;
-    if (g->state != ST_RUNNING) return 1;          // stopped from another thread: stop waiting
+    // stopped from another thread: stop waiting. A pause keeps the wait going, as DirectShow does:
+    // the field's footstep loop (WLK*.seq) is paused every frame the player stands still, and a
+    // wait that ended there made the game rewind and restart it each time (a click per frame).
+    if (g->state == ST_STOPPED) return 1;
+    if (g->state == ST_PAUSED) return 0;
     update(g);
     return g->complete_sent;
 }

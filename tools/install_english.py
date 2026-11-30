@@ -402,6 +402,16 @@ def choices(img):
         msgs[ptr] = etext.encode(text)
         patches.append((img.base + table + 8 * k + 8, bytes([rn, cn, w])))
     print(f'choices: {len(msgs)} of {ch.COUNT}')
+    # two yes / no pairs that sit just before the table's strings and are used without a table entry
+    # (the save points' "Will you inscribe your story on me?"): はい/いいえ and いいよ/いやだ, with the
+    # translation's rows at the same place on the PS1 (SLPS 0x3DC30, 0x3DC3C)
+    two_rows = mem[table + 8 * 2 + 8:table + 8 * 2 + 12]          # entry 2 is a 2 x 1 choice too
+    for ja, row in ((bytes.fromhex('1a02ff03020204ff01'), 0x3dc30), (bytes.fromhex('020226ff03022439ff01'), 0x3dc3c)):
+        i = mem.find(ja, table - 0x400, table)
+        if i < 0 or not etext.has_text(en_of.get(row, '')):
+            print(f'choices: yes / no pair {ja.hex()} not found')
+            continue
+        msgs[img.base + i] = etext.encode(ch.layout(dict(idx=2, params=two_rows), en_of[row])[0])
     return msgs, patches
 
 NAME_GRID = 0x5d8940                    # the name entry keyboard: 4 pages x 6 rows x 10 u16 glyphs
@@ -593,10 +603,15 @@ def msg_text(repo, out, img):
             b = etext.encode(ens.pop(), end=None)
         except Exception:
             continue
+        # the town's label tables point past a label's leading blank (0x00) cells, so a label is
+        # also keyed at its first non-blank byte
+        lead = len(ja) - len(ja.lstrip(b'\x00'))
         i = mem.find(ja)
         while i >= 0:
             if mem[i - 1] == 0 or mem[i - 2] == 0xff:      # a string start
                 found[img.base + i] = b
+                if lead:
+                    found[img.base + i + lead] = b
             i = mem.find(ja, i + 1)
     found.update(menu_text(img, 'msg'))
     found.update(choices(img)[0])
@@ -717,6 +732,11 @@ def small_font(repo, cd, out):
     import menu_gfx
     smallfont_pages.main()                  # 2D/ and D0?/ (on top of the English dungeon packs)
     btlfont.main()
+    import btlstat
+    try:                                    # the level-up / status screens' stat labels (剣攻 -> SWD...)
+        btlstat.main()
+    except SystemExit as e:
+        print(f'battle stat labels: {e}; they stay Japanese')
     page = smallfont_pages.reference()
     pix = smallfont_vwf.page_indices()[0]
     prior = smallfont_vwf.page_prior()

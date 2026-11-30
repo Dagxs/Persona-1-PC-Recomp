@@ -223,6 +223,12 @@ def build(img, base, sections, rows, manual, etext, vwf_wrap, psx=None, log=prin
             same_ja[j].add((rows[p].get('en') or '').strip())
         for p, j in ja_of.items():
             hits = pc_starts.get(j, [])
+            if not hits and len(j) >= 8:
+                # the first string of a block follows data, not another string's terminator, so it
+                # is not in `starts`: take a single copy of the whole Japanese in the data sections
+                at = [i for d0, d1 in sections for i in (img.find(j, d0, d1),) if i >= 0]
+                if len(at) == 1 and img.find(j, at[0] + 1) < 0:
+                    hits = [base + at[0]]
             if not hits:
                 continue
             if len(same_ja[j]) == 1:

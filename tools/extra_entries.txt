@@ -1,0 +1,16 @@
+# Functions reached only through pointer tables in .data that discover.py's data scan missed.
+# One hex address per line; '#' starts a comment.
+# Found by scanning .rdata/.data for 16-aligned code pointers after a 90/cc/c3 byte with no f_ function.
+4f3a20   # table 5af01c
+4fad90   # table 5b0798
+500980   # table 5b0bb8
+502720   # table 5b0ea8
+51af60   # battle table 5b5d10
+51b800   # battle table 5b5d1c
+51bbe0   # battle table 5b5d20
+51c2d0   # battle table 5b5d28
+51c560   # battle table 5b5d2c/5b5d30
+51c840   # battle table 5b5d34/5b5d38
+51d230   # battle table 5b60a8: crashed before the first battle (call [ebx] at 51d0a6)
+523460   # table 5c47dc
+553538   # CRT helper, address pushed at 553564 (handler)
