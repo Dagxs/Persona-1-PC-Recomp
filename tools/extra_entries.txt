@@ -14,3 +14,4 @@
 51d230   # battle table 5b60a8: crashed before the first battle (call [ebx] at 51d0a6)
 523460   # table 5c47dc
 553538   # CRT helper, address pushed at 553564 (handler)
+4f9d00   # after a jump table; called when escaping a battle (call eax at 4f728c)

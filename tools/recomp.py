@@ -555,6 +555,22 @@ PATCHES[0x52e6f0] = ['if (vwf_menu_on && vwf_btl_on) btl_name_copy(0);',
 for a, slot in ((0x52f97f, 0x6391e0), (0x52f995, 0x639228), (0x52f9ab, 0x639240), (0x52f9c1, 0x639258),
                 (0x52f9d7, 0x6391f8), (0x52f9ed, 0x639270), (0x52fa03, 0x639210)):
     PATCHES[a] = [f'WR32(ESI + 0xcu, vwf_menu_on && vwf_btl_on ? btl_name_slot(0x{slot:x}u) : 0x{slot:x}u);']
+# Battle object text rows (enemy list, status / result windows, boards; vwf_menu.c btl_row_*): a
+# row holding the 10-byte head of a longer name draws the whole name, proportionally. 0x51b250
+# draws sprites (string at [row+4] -> ebp, glyph i at x = i*8, the loop's count re-read at
+# 0x51b404), 0x51b4a0 quads (string -> edi, x0 = i*8 and x1 = i*8 + 8, count at 0x51b7cd).
+PATCHES[0x51b2a4] = ['R[5] = vwf_menu_on ? btl_row_begin(RD32(R[6] + 0x4u), R[6]) : RD32(R[6] + 0x4u);']
+PATCHES[0x51b2dd] = ['R[2] = btl_row_x(R[0]);']
+PATCHES[0x51b404] = ['R[2] = (R[2] & 0xffffff00u) | (uint8_t)btl_row_n(R[6]);']
+PATCHES[0x51b567] = ['R[7] = vwf_menu_on ? btl_row_begin(RD32(R[6] + 0x4u), R[6]) : RD32(R[6] + 0x4u);']
+PATCHES[0x51b59b] = ['R[0] = btl_row_x(R[3]);']
+PATCHES[0x51b5b6] = ['R[1] = btl_row_x(R[3]) + 0x8u;']
+PATCHES[0x51b7cd] = ['R[1] = (R[1] & 0xffffff00u) | (uint8_t)btl_row_n(R[6]);']
+# 0x5223b0 (ecx string, to FF): the CONTACT panel's demon name (a 10-glyph copy at 0x638d10) and
+# personalities (0x5c56e0..), GTE quads with corner x = X + (i + (corner & 1)) * 8
+PATCHES[0x5223bb] = ['R[3] = btl_obj_begin(R[1]);']
+PATCHES[0x522404] = ['R[1] = btl_obj_x(R[6], R[1]);']
+PATCHES[0x522406] = ['R[1] = (uint32_t)(R[2] + R[1]);']
 # The name entry, as the PS1 patch has it (name/latin_start.asm, abc_only.asm): it opens on the
 # Latin keyboard page (2; tools/install_english.py name_entry() fills it with A-Z | a-z) with the
 # caret on its first key, and the page never changes (NameSetPage's store, 0x53aa9f).

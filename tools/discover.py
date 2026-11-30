@@ -183,6 +183,9 @@ class Discovery:
         # MSVC aligns functions to 16 bytes and pads with nop (0x90) after a ret / jmp; hand-written
         # CRT routines follow a ret (c3) or ret n (c2 nn 00) directly
         boundary = self.img.u8(a - 1) in (0x90, 0xcc, 0xc3) or             (self.img.u8(a - 3) == 0xc2 and self.img.u8(a - 1) == 0) or (a - 1) in self.table_bytes
+        # a function placed right after a switch's jump table: the dword before it is a code address
+        # (0x4f9d00, called through a pointer when escaping a battle)
+        boundary = boundary or (a % 16 == 0 and self.img.in_code(self.img.u32(a - 4)))
         if not boundary or (aligned and a % 16 != 0):
             return False
         if self.img.u8(a) in (0x90, 0xcc, 0x00):

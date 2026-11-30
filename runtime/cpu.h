@@ -299,6 +299,11 @@ int name_complete(void);
 void sf_name_left(void);
 void btl_name_copy(int lead);
 uint32_t btl_name_slot(uint32_t slot);
+uint32_t btl_row_begin(uint32_t str, uint32_t row);   // battle object text rows (vwf_menu.c)
+int btl_row_n(uint32_t row);
+uint32_t btl_row_x(uint32_t i);
+uint32_t btl_obj_begin(uint32_t str);
+uint32_t btl_obj_x(uint32_t i, uint32_t corner);
 uint32_t msg_text(uint32_t p);
 extern int english_on;
 void vwf_btl_glyph(void);

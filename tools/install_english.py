@@ -362,6 +362,46 @@ def battle_text(repo, out, img):
     open(os.path.join(out, 'btl_text.bin'), 'wb').write(bytes(blob))
 
 
+def battle_labels(repo, out, img):
+    """btl_labels.bin: short small-font battle strings with English (the ANALYZE personalities
+    Wise / Foolish..., drawn by the battle's object text, runtime/vwf_menu.c btl_row_begin). A row
+    counts when its Japanese on the first release's BTLP.BIN is one-byte small-font codes ending FF F5
+    and its English is plain small-font text; every copy of the Japanese in Persona.exe that starts a
+    string gets it. Format: "P1BL", u32 count, then {u32 PC address, u8 length, codes}."""
+    import toolbelt
+    psx_path = os.path.join(repo, 'data', 'psx', 'BTLP.BIN')
+    if not os.path.exists(psx_path):
+        print('battle labels: no data/psx/BTLP.BIN; they stay Japanese')
+        return
+    psx = open(psx_path, 'rb').read()
+    mem = bytes(img.mem)
+    found = {}
+    for r in toolbelt.merged_rows('BTLP'):
+        en = (r.get('en') or '').strip()
+        p = int(r['pos'], 16)
+        e = psx.find(b'\xff\xf5', p, p + 16)
+        if not en or '<' in en or len(en) > 16 or e <= p:
+            continue
+        ja = psx[p:e]
+        if any(0x80 <= c <= 0x87 or c == 0xff for c in ja):          # two-byte: a 16 px string
+            continue
+        try:
+            codes = bytes(toolbelt.smallfont_char(c) for c in en)
+        except BaseException:
+            continue
+        key = ja + b'\xff\xf5'
+        i = mem.find(key)
+        while i >= 0:
+            if mem[i - 1] in (0, 0xf5):
+                found[img.base + i] = codes
+            i = mem.find(key, i + 1)
+    blob = bytearray(b'P1BL') + struct.pack('<I', len(found))
+    for a in sorted(found):
+        blob += struct.pack('<IB', a, len(found[a])) + found[a]
+    open(os.path.join(out, 'btl_labels.bin'), 'wb').write(bytes(blob))
+    print(f'battle labels: {len(found)} small-font strings in Persona.exe')
+
+
 def choices(img):
     """The dialogue choices (the options after <FF0E> in event boxes; the translation's
     choices.py): a table of 32 {u32 string pointer, rows, cols, width, 0} in Persona.exe, 4 bytes
@@ -807,6 +847,7 @@ def main():
         name_labels(repo, cd, out)
         names(repo, out, img)
         battle_text(repo, out, img)
+        battle_labels(repo, out, img)
         msg_text(repo, out, img)
 
     # movie subtitles (the runtime draws them over the movies)

@@ -125,9 +125,21 @@ translation's docs (third_party/persona-translation/docs) usually describe the s
   (`0x52e6c0` with 0x80 leads, `0x52e6f0` raw) also write a long name whole into a buffer of our
   own, and the reader's slot pointer (`mov [esi+0xc], slot`, `0x52f97f`..`0x52fa03`) is turned to
   it while the slot still holds that name's head. Written, not yet seen in a battle.
-- Still cut at 10 glyphs: names in the battle panels (skill / item / demon lists), the Persona status bar and Persona Data bar (sprite rows, not maps), and any menu that
-  copies map cells instead of writing them. The debug menus' strings (BTLP 0x800DD000..) and the
-  battle rows btl_map.py cannot find stay Japanese.
+- Battle object text (vwf_menu.c btl_row_* / btl_obj_*): rows {u16 x, y, u32 string, u8 cells}
+  drawn one 8 px small-font cell per byte by `0x51b250` (sprites) and `0x51b4a0` (quads), and the
+  CONTACT panel's strings by `0x5223b0` (GTE quads, to FF). A string that is the 10-byte head of a
+  longer name, or a battle label with English (data/en/btl_labels.bin: the personalities at
+  `0x5c56e0`, pointers `0x5caef8`), is drawn whole at proportional pens, squeezed into its room.
+  Seen: status panel Personas, enemy list, CONTACT name and personalities. The CONTACT panel's
+  demon name is a 10-glyph copy at `0x638d10`.
+- The 16 px command renderer (`0x52f2c0`, vwf_btl.c vwf_btl_str16) queues its cells through the
+  game's upload queue (`0x5212d0`, 72 entries, emptied once a frame) and uploads at once when it is
+  full; it reads a small-font name behind 0x80 leads (the CONTACT window's "LV6 name", `0x63939c`)
+  as English. Tests: P1_BATTLEKEYS=frame:vk:down,... runs from the first frame battle text is drawn
+  (host.c), after P1_KEYS found an encounter; P1_S16LOG logs the renderer's strings.
+- Still cut at 10 glyphs: the Persona Data bar, and any menu that copies map cells instead of
+  writing them. The debug menus' strings (BTLP 0x800DD000..) and the battle rows btl_map.py cannot
+  find stay Japanese.
 - Overlay messages (runtime/msg_text.c, data/en/msg_text.bin): ADV/DNG/S2D keep some messages in
   their own data, compiled into Persona.exe; matched from the first release's overlays and read in
   English by the interpreters' per-glyph read (`0x478f42` / `0x420c05` / `0x4e1a45`). MsgOpen of

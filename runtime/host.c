@@ -205,6 +205,39 @@ static void scripted_keys(void) {
         if (ph == 0) { keys[tap_vk & 255] = 1; user32_post_key((int)tap_vk, 1); }
         if (ph == 3) { keys[tap_vk & 255] = 0; user32_post_key((int)tap_vk, 0); }
     }
+    // P1_BATTLEKEYS (tests): a second script, its frames counted from the first frame the main
+    // battle has drawn its text rows (vwf_menu.c btl_row_seen) for 30 frames in a row; P1_KEYS stops then,
+    // so a random encounter can be followed by fixed battle input
+    static int b_init, bn, bk, b_run;
+    static uint32_t bev[1024][3], b_start;
+    if (!b_init) {
+        b_init = 1;
+        const char *s = getenv("P1_BATTLEKEYS");
+        while (s && *s && bn < 1024) {
+            unsigned f, vk, d;
+            if (sscanf(s, "%u:%u:%u", &f, &vk, &d) != 3) break;
+            bev[bn][0] = f; bev[bn][1] = vk; bev[bn][2] = d; bn++;
+            s = strchr(s, ',');
+            if (s) s++;
+        }
+    }
+    if (bn && !b_start) {
+        extern uint32_t btl_row_seen;               // vwf_menu.c: battle text drawn this frame
+        b_run = btl_row_seen + 1 >= frame_counter && btl_row_seen ? b_run + 1 : 0;
+        if (b_run >= 30) {
+            b_start = frame_counter;
+            for (int i = 0; i < 256; i++) if (keys[i]) { keys[i] = 0; user32_post_key(i, 0); }
+            fprintf(stderr, "P1_BATTLEKEYS: battle at frame %u\n", b_start);
+        }
+    }
+    if (b_start) {
+        while (bk < bn && b_start + bev[bk][0] <= frame_counter) {
+            keys[bev[bk][1] & 255] = (uint8_t)bev[bk][2];
+            user32_post_key((int)bev[bk][1], (int)bev[bk][2]);
+            bk++;
+        }
+        return;
+    }
     while (k < n && ev[k][0] <= frame_counter) {
         keys[ev[k][1] & 255] = (uint8_t)ev[k][2];
         user32_post_key((int)ev[k][1], (int)ev[k][2]);

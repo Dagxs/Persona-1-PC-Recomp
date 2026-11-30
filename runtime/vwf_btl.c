@@ -73,6 +73,32 @@ static struct btl_engine *engine_of(uint32_t st) {
     return e;
 }
 
+// One 16 x 16 cell (4bpp, 128 bytes at src) to VRAM (vx, vy) through the game's upload queue
+// (0x5212d0, emptied once a frame): a cell already queued this frame just points at the newer
+// pixels, and when the queue is full the cell is uploaded at once (rect: 8 guest bytes for the RECT).
+static void queue_cell(uint32_t src, uint16_t vx, uint16_t vy, uint32_t rect) {
+    uint32_t n = RD32(Q_COUNT), k;
+    for (k = 0; k < n && k < Q_MAX; k++) {
+        uint32_t q = Q_ENTRIES + 12u * k;
+        if (RD16(q) == vx && RD16(q + 2) == vy) { WR32(q + 8, src); return; }
+    }
+    uint32_t a = EAX, c = ECX, d = EDX;
+    if (n < Q_MAX - 1) {
+        PUSH32(16u);
+        PUSH32(4u);
+        PUSH32(vy);
+        ECX = src;
+        EDX = (EDX & 0xffff0000u) | vx;
+        rt_call(F_QUEUE, MAGIC_RET);
+    } else {
+        WR16(rect, vx); WR16(rect + 2, vy); WR16(rect + 4, 4); WR16(rect + 6, 16);
+        ECX = rect;
+        EDX = src;
+        rt_call(F_LOADIMAGE, MAGIC_RET);
+    }
+    EAX = a; ECX = c; EDX = d;
+}
+
 static void plot(struct btl_engine *e, int line, int x, int y, uint8_t c, int under) {
     if (x < 0 || x >= BOX_W + 32 || y < 0 || y >= 16) return;
     uint8_t *p = &e->img[line][y][x];
@@ -93,27 +119,7 @@ static void activate(struct btl_engine *e, int line, int cell) {
     uint16_t vx = (uint16_t)(RD16(st + T_TEX_X) + (P % COLS) * 4);
     uint16_t vy = (uint16_t)(RD16(st + T_TEX_Y) + (P / COLS) * 16);
 
-    // the game's queue: a cell already queued this frame just points at the newer pixels
-    uint32_t n = RD32(Q_COUNT), k;
-    for (k = 0; k < n && k < Q_MAX; k++) {
-        uint32_t q = Q_ENTRIES + 12u * k;
-        if (RD16(q) == vx && RD16(q + 2) == vy) { WR32(q + 8, src); break; }
-    }
-    uint32_t a = EAX, c = ECX, d = EDX;
-    if (k == n && n < Q_MAX - 1) {
-        PUSH32(16u);
-        PUSH32(4u);
-        PUSH32(vy);
-        ECX = src;
-        EDX = (EDX & 0xffff0000u) | vx;
-        rt_call(F_QUEUE, MAGIC_RET);
-    } else if (k == n) {                    // queue full: upload now
-        WR16(e->rect, vx); WR16(e->rect + 2, vy); WR16(e->rect + 4, 4); WR16(e->rect + 6, 16);
-        ECX = e->rect;
-        EDX = src;
-        rt_call(F_LOADIMAGE, MAGIC_RET);
-    }
-    EAX = a; ECX = c; EDX = d;
+    queue_cell(src, vx, vy, e->rect);
 
     // sprites: park the ones skipped over, then sprite P at cell P
     uint32_t count = RD32(st + T_SPRITES), attr = RD32(st + T_ATTR);
@@ -217,6 +223,9 @@ static int s16_next;
 
 void vwf_btl_str16(void) {
     uint32_t desc = ECX, p = btl_text(EDX);
+    static int s16log = -1;                           // P1_S16LOG: each string's bytes
+    if (s16log < 0) s16log = getenv("P1_S16LOG") != NULL;
+    if (s16log) { fprintf(stderr, "s16 %08x:", EDX); for (int i = 0; i < 16 && RD8(EDX + (uint32_t)i) != 0xff; i++) fprintf(stderr, " %02x", RD8(EDX + (uint32_t)i)); fprintf(stderr, "\n"); }
     static uint8_t row[16][BOX_W + 32];
     memset(row, 0, sizeof row);
     if (!s16_ring) s16_ring = hostobj_alloc(S16_RING * 128);
@@ -227,6 +236,13 @@ void vwf_btl_str16(void) {
         int two = 0;
         uint32_t next = p + 1;
         if (code >= 0x80 && code <= 0x87) { code = (code & 0x7f) << 8 | RD8(p + 1); next = p + 2; two = 1; }
+        // the battle's own 16 px copies of a small-font name (the CONTACT window's "LV6 name": each
+        // byte behind an 80 lead, 0x63939c): the small font's Latin cells are English letters there
+        extern uint8_t vwf_name_ascii[256];
+        if (two && code < 0x100 && EDX >= 0x639100u && EDX < 0x6393b4u && vwf_name_ascii[code]) {
+            code = vwf_name_ascii[code] + ENGLISH_BIAS;
+            two = 0;
+        }
         const uint8_t *narrow = 0;
         uint32_t wide = 0;
         int adv;
@@ -247,20 +263,18 @@ void vwf_btl_str16(void) {
     }
     int cells = (pen + 15) >> 4;
     if (cells > COLS) cells = COLS;
+    static uint32_t rect;
+    if (!rect) rect = hostobj_alloc(8);
     uint32_t a = EAX, c = ECX, d = EDX;
     for (int cell = 0; cell < cells; cell++) {
-        if (RD32(Q_COUNT) >= Q_MAX - 1) break;       // the queue is full this frame
         uint32_t src = s16_ring + (uint32_t)s16_next * 128u;
         s16_next = (s16_next + 1) % S16_RING;
         for (int y = 0; y < 16; y++)
             for (int x = 0; x < 16; x += 2)
                 WR8(src + (uint32_t)y * 8u + (uint32_t)x / 2u, (uint8_t)(row[y][cell * 16 + x] | row[y][cell * 16 + x + 1] << 4));
-        PUSH32(16u);
-        PUSH32(4u);
-        PUSH32((uint16_t)(RD16(desc + 6) + 0x150));
-        ECX = src;
-        EDX = (uint16_t)((RD16(desc + 4) + 0x1c0 + 2 * cell) * 2);
-        rt_call(F_QUEUE, MAGIC_RET);
+        // every cell reaches VRAM: a full queue (the CONTACT screen draws every member's commands
+        // at once) uploads at once instead of leaving the font's old glyphs in the window
+        queue_cell(src, (uint16_t)((RD16(desc + 4) + 0x1c0 + 2 * cell) * 2), (uint16_t)(RD16(desc + 6) + 0x150), rect);
     }
     EAX = a; ECX = c; EDX = d;
 }

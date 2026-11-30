@@ -113,6 +113,8 @@ void english_boot(void) {
     msg_text_load();
     extern void sf_names_load(void);
     sf_names_load();
+    extern void btl_labels_load(void);   // battle small-font labels (vwf_menu.c)
+    btl_labels_load();
     vwf_menu_on = !getenv("P1_MENUVWF") || atoi(getenv("P1_MENUVWF"));
     // the battle text system (vwf_btl.c): messages, Triangle help, demon conversations
     vwf_btl_on = !getenv("P1_BTLVWF") || atoi(getenv("P1_BTLVWF"));

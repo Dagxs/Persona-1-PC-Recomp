@@ -419,6 +419,125 @@ uint32_t btl_name_slot(uint32_t slot) {
 // vwf_btl.c: is p inside one of those whole-name buffers?
 int btl_name_buf(uint32_t p) { return bbuf && p >= bbuf && p < bbuf + BSLOT_N * BBUF; }
 
+// Battle object text (the enemy list, the status and result windows, the skill / item / demon
+// boards): rows of {u16 x, u16 y, u32 string, u8 cells, ...} drawn one 8 px small-font cell per
+// byte by 0x51b250 (sprites) and 0x51b4a0 (quads). The names in them are the 10-byte heads the
+// battle code copies. A row whose bytes are the head of a longer name is drawn whole: the reader
+// gets the full name from a buffer of our own, the loop runs for all of its glyphs, and each glyph
+// is placed at its proportional pen (left edge of its ink), tightened and then squeezed into the
+// row's own room (cells * 8 px) when wider.
+static uint32_t rowbuf;
+static int row_on, row_len;
+static int16_t row_x[MAXTEXT];
+
+uint32_t btl_row_seen;           // the last frame a battle text row was drawn (host.c P1_BATTLEKEYS)
+
+// Battle small-font labels the translation has English for (data/en/btl_labels.bin, tools/
+// install_english.py battle_labels(): the ANALYZE personalities...): "P1BL", u32 count, then
+// {u32 PC address, u8 length, small-font codes}, by address. Drawn like a name, with the row's
+// cells plus 16 px of room (the gap to the next column).
+static struct name *blabels;
+static int nblabels;
+
+void btl_labels_load(void) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/btl_labels.bin", path_en());
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    uint8_t magic[4];
+    uint32_t n = 0;
+    if (fread(magic, 1, 4, f) == 4 && !memcmp(magic, "P1BL", 4) && fread(&n, 4, 1, f) == 1 && n <= 4096) {
+        blabels = calloc(n ? n : 1, sizeof *blabels);
+        for (uint32_t k = 0; blabels && k < n; k++) {
+            struct name *m = &blabels[nblabels];
+            if (fread(&m->addr, 4, 1, f) != 1 || fread(&m->len, 1, 1, f) != 1) break;
+            if (m->len > MAXTEXT || fread(m->text, 1, m->len, f) != m->len) break;
+            if (m->len) nblabels++;
+        }
+    }
+    fclose(f);
+}
+
+static const struct name *find_blabel(uint32_t a) {
+    int lo = 0, hi = nblabels - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (blabels[mid].addr == a) return &blabels[mid];
+        if (blabels[mid].addr < a) lo = mid + 1; else hi = mid - 1;
+    }
+    return 0;
+}
+
+// the label or cut name a battle string stands for, and its room in px (0: none)
+static const struct name *btl_whole(uint32_t str, int cells, int *room) {
+    const struct name *m = find_blabel(str);
+    if (m) {
+        if (cells <= 0) { cells = 0; while (cells < 16 && RD8(str + (uint32_t)cells) != 0xff) cells++; }
+        *room = cells * 8 + 16;
+        return m;
+    }
+    if (!nnames || (cells > 0 && cells < HEAD)) return 0;
+    int n = 0;
+    while (n < HEAD && RD8(str + (uint32_t)n) != 0xff) n++;
+    if (n != HEAD) return 0;                         // only a cut name fills all ten bytes
+    m = find_name(str);
+    if (!m || m->len <= HEAD) return 0;
+    *room = (cells > 0 ? cells : HEAD) * 8;
+    return m;
+}
+
+static uint32_t row_layout(const struct name *m, int room, uint32_t str);
+
+uint32_t btl_row_begin(uint32_t str, uint32_t row) {
+    extern uint32_t frame_counter;
+    btl_row_seen = frame_counter;
+    row_on = 0;
+    int room = 0;
+    const struct name *m = btl_whole(str, RD8(row + 8u), &room);
+    return m ? row_layout(m, room, str) : str;
+}
+
+// 0x5223b0 (ecx string, to FF): the CONTACT panel's text (the demon's name, its personalities),
+// each glyph a GTE-projected quad at x = X + (i + corner) * 8
+uint32_t btl_obj_begin(uint32_t str) {
+    row_on = 0;
+    int room = 0;
+    const struct name *m = vwf_menu_on ? btl_whole(str, 0, &room) : 0;
+    return m ? row_layout(m, room, str) : str;
+}
+uint32_t btl_obj_x(uint32_t i, uint32_t corner) { return row_on && i < (uint32_t)row_len ? (uint32_t)(row_x[i] + 8 * (int)corner) : (i + corner) * 8u; }
+
+static uint32_t row_layout(const struct name *m, int room, uint32_t str) {
+    if (!rowbuf) rowbuf = hostobj_alloc(MAXTEXT + 4);
+    int gap = 1, space = 4, w = 0;
+    for (int tier = 0; tier < 3; tier++) {
+        gap = tier ? 0 : 1;
+        space = tier == 2 ? 2 : tier ? 3 : 4;
+        w = 0;
+        for (int i = 0; i < m->len; i++) w += advance(m->text[i], gap, space);
+        w -= gap;
+        if (w <= room) break;
+    }
+    int pen = 0;
+    for (int i = 0; i < m->len; i++) {
+        uint8_t code = m->text[i];
+        int left = code < NGLYPH ? metric[code] >> 4 : 0;
+        int at = w > room ? pen * room / w : pen;
+        row_x[i] = (int16_t)(at - left);
+        pen += advance(code, gap, space);
+        WR8(rowbuf + (uint32_t)i, code);
+    }
+    WR8(rowbuf + (uint32_t)m->len, 0xff);
+    row_len = m->len;
+    row_on = 1;
+    if (sf_log) fprintf(stderr, "btl_row: %08x -> name at %08x, %d glyphs, %d px in %d\n", str, m->addr, m->len, w, room);
+    return rowbuf;
+}
+
+int btl_row_n(uint32_t row) { return row_on ? row_len : RD8(row + 8u); }
+
+uint32_t btl_row_x(uint32_t i) { return row_on && i < (uint32_t)row_len ? (uint32_t)(int32_t)row_x[i] : i * 8u; }
+
 // The name entry's family and given names at eight letters (the PS1 patch's name/long_names.asm).
 // The name screen keeps eight u16 glyph cells per field (family 0x657f9c, given 0x657fac); retail
 // writes five of them into the 10-byte save slots as 16 px glyphs (0x539096..). With English on,
