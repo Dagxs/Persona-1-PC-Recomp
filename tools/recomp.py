@@ -168,10 +168,71 @@ class Gen:
                 a += i.size
         return fn
 
-    def emit_fn(self, ep):
-        fn = self.collect(ep)
+    # ------------------------------------------------------------ the safety net
+    # A jump the discovery never saw (a computed target) to an address that is not a function entry
+    # must not stop the game. Every function can also be entered, through rt_alt_pc, at each place
+    # in it where another function may begin unseen: after a ret / jmp / int3, after padding, or
+    # after a gap in its code. Bytes no function decoded are emitted as fallback blocks, enterable
+    # at any instruction of a straight-line decode. The runtime (rt.c rt_alt) logs each use, so the
+    # address can go to tools/extra_entries.txt.
+    def alt_starts(self, fn, addrs):
+        alts = []
+        for k, a in enumerate(addrs):
+            if a == fn.ep:
+                continue
+            p = addrs[k - 1] if k else None
+            prev = fn.body[p] if p is not None else None
+            if prev is None or p + prev.size != a or prev.mnemonic in ('ret', 'jmp', 'int3', 'hlt') \
+                    or (self.img.u8(a - 1) in (0x90, 0xcc) and a % 16 == 0):
+                alts.append(a)
+        return alts
+
+    def fallback_fns(self):
+        """Straight-line decodes of the code bytes no instruction covers (padding runs skipped)."""
+        cov = set(self.d.table_bytes)
+        for a in self.d.insns:
+            cov.update(range(a, a + self.d.dis(a).size))
+        fns = []
+        for b, e in self.img.code:
+            a = b
+            while a < e:
+                if a in cov:
+                    a += 1
+                    continue
+                s = a
+                while a < e and a not in cov:
+                    a += 1
+                if not any(self.img.u8(x) not in (0x90, 0xcc, 0x00) for x in range(s, a)):
+                    continue
+                fn = self.Fn()
+                fn.ep, fn.body, fn.fallback = s, {}, True
+                p = s
+                while p < a:
+                    i = self.d.dis(p)
+                    if i is None or p + i.size > a:
+                        p += 1
+                        continue
+                    fn.body[p] = i
+                    p += i.size
+                if fn.body:
+                    fn.ep = min(fn.body)
+                    fns.append(fn)
+        return fns
+
+    def emit_fn(self, ep, fn=None):
+        fn = fn or self.collect(ep)
+        ep = fn.ep
         out = ['void f_%08x(void) {' % ep, '  FN_ENTER(0x%xu);' % ep]
         addrs = sorted(fn.body)
+        fn.alts = sorted(fn.body) if getattr(fn, 'fallback', False) else self.alt_starts(fn, addrs)
+        if fn.alts:
+            out.append('  if (rt_alt_pc) {')
+            out.append('    uint32_t t_ = rt_alt_pc; rt_alt_pc = 0;')
+            out.append('    switch (t_) {')
+            out.extend('    case 0x%xu: goto L_%x;' % (a, a) for a in fn.alts)
+            out.append('    default: rt_fatal("no alternate entry %%08x in f_%%08x", t_, 0x%xu);' % ep)
+            out.append('    }')
+            out.append('  }')
         if addrs[0] != ep:
             out.append('  goto L_%x;' % ep)
         for k, a in enumerate(addrs):
@@ -571,6 +632,14 @@ PATCHES[0x51b7cd] = ['R[1] = (R[1] & 0xffffff00u) | (uint8_t)btl_row_n(R[6]);']
 PATCHES[0x5223bb] = ['R[3] = btl_obj_begin(R[1]);']
 PATCHES[0x522404] = ['R[1] = btl_obj_x(R[6], R[1]);']
 PATCHES[0x522406] = ['R[1] = (uint32_t)(R[2] + R[1]);']
+# The town's text objects (PS1 S2D 0x8009B2F4 = 0x4bf850: the street banner, the city map's place
+# labels; runtime/vwf_s2d.c): the interpreter's entry swaps in a string's English (msg_text.bin),
+# the decoder takes 88..FE as single English bytes, and the glyph put draws those proportionally.
+PATCHES[0x4bf850] = ['if (english_on) { uint32_t p_ = RD32(R[1] + 0xcu), q_ = msg_text(p_); if (q_ != p_) WR32(R[1] + 0xcu, q_); }',
+                     '{ uint32_t t = R[1]; PUSH32(t); }']
+PATCHES[0x4bf5a7] = ['op_sub(english_on && (uint8_t)R[1] >= 0x88u && (uint8_t)R[1] != 0xffu ? 0u : (uint8_t)R[1], 0x7fu, 8);']
+PATCHES[0x4bf640] = ['if (english_on && s2d_glyph()) { ESP += 4u; return; }',
+                     '{ uint32_t t = R[5]; PUSH32(t); }']
 # The name entry, as the PS1 patch has it (name/latin_start.asm, abc_only.asm): it opens on the
 # Latin keyboard page (2; tools/install_english.py name_entry() fills it with A-Z | a-z) with the
 # caret on its first key, and the page never changes (NameSetPage's store, 0x53aa9f).
@@ -632,6 +701,14 @@ def main():
     img = Image(exe)
     disc = Discovery(img, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'extra_entries.txt')).run()
     gen = Gen(img, disc)
+    # P1_RECOMP_DROP=addr,... (tests of the safety net): leave those functions out, as if the
+    # discovery had missed them (their bytes become fallback blocks)
+    for t in filter(None, os.environ.get('P1_RECOMP_DROP', '').split(',')):
+        a = int(t, 16)
+        for x in gen.collect(a).body:
+            disc.insns.pop(x, None)
+        disc.entries.discard(a)
+        print('dropped f_%08x for a test' % a)
     os.makedirs(out, exist_ok=True)
     for f in os.listdir(out):
         if f.startswith('code_') and f.endswith('.c'):
@@ -640,16 +717,35 @@ def main():
     funcs = sorted(disc.entries)
     hdr = '#include "cpu.h"\n#include "funcs.h"\n'
     CHUNK = 400
+    alts = []                                   # (address, function) for rt_alt
     for c in range(0, len(funcs), CHUNK):
         with open(os.path.join(out, 'code_%03d.c' % (c // CHUNK)), 'w') as f:
             f.write(hdr)
             for e in funcs[c:c + CHUNK]:
-                f.write('\n'.join(gen.emit_fn(e)))
+                fn = gen.collect(e)
+                f.write('\n'.join(gen.emit_fn(e, fn)))
                 f.write('\n\n')
+                alts.extend((a, e) for a in fn.alts)
+    fallback = gen.fallback_fns()
+    with open(os.path.join(out, 'code_fallback.c'), 'w') as f:
+        f.write(hdr)
+        for fn in fallback:
+            f.write('\n'.join(gen.emit_fn(fn.ep, fn)))
+            f.write('\n\n')
+            alts.extend((a, fn.ep) for a in fn.alts)
+    alts.sort()
     with open(os.path.join(out, 'funcs.h'), 'w') as f:
         f.write('#pragma once\n')
         for e in funcs:
             f.write('void f_%08x(void);\n' % e)
+        for fn in fallback:
+            f.write('void f_%08x(void);\n' % fn.ep)
+    with open(os.path.join(out, 'alts.c'), 'w') as f:
+        f.write(hdr)
+        f.write('const struct guest_fn GUEST_ALTS[] = {\n')
+        for a, e in alts:
+            f.write('  {0x%xu, f_%08x},\n' % (a, e))
+        f.write('};\nconst int GUEST_NALTS = %d;\n' % len(alts))
     with open(os.path.join(out, 'table.c'), 'w') as f:
         f.write(hdr)
         f.write('const struct guest_fn GUEST_FUNCS[] = {\n')
@@ -668,7 +764,7 @@ def main():
         hi = max(e for b, e in img.code)
         f.write('#define TEXT_LO 0x%xu\n#define TEXT_HI 0x%xu\n' % (lo, hi))
         f.write('#define EXE_SIZE %du\n#define EXE_CRC32 0x%08xu\n' % (len(data), zlib.crc32(data)))
-    print('functions %d, jump tables %d' % (len(funcs), len(disc.jump_tables)))
+    print('functions %d, jump tables %d, alternate entries %d, fallback blocks %d' % (len(funcs), len(disc.jump_tables), len(alts), len(fallback)))
     print('unsupported:', gen.unimpl.most_common(30))
 
 

@@ -265,6 +265,9 @@ struct guest_fn { uint32_t addr; guest_fn_t fn; };
 struct guest_import { uint32_t slot; const char *dll; const char *name; };
 extern const struct guest_fn GUEST_FUNCS[];
 extern const int GUEST_NFUNCS;
+extern const struct guest_fn GUEST_ALTS[];    // alternate entries, by address (rt.c rt_alt)
+extern const int GUEST_NALTS;
+extern uint32_t rt_alt_pc;                    // where the function rt_alt returned is entered
 extern const uint32_t GUEST_ENTRY;
 extern const struct guest_import GUEST_IMPORTS[];
 extern const int GUEST_NIMPORTS;
@@ -303,6 +306,7 @@ uint32_t btl_row_begin(uint32_t str, uint32_t row);   // battle object text rows
 int btl_row_n(uint32_t row);
 uint32_t btl_row_x(uint32_t i);
 uint32_t btl_obj_begin(uint32_t str);
+int s2d_glyph(void);   // the town's text objects (vwf_s2d.c)
 uint32_t btl_obj_x(uint32_t i, uint32_t corner);
 uint32_t msg_text(uint32_t p);
 extern int english_on;

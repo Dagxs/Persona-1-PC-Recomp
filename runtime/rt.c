@@ -29,10 +29,42 @@ guest_fn_t rt_lookup(uint32_t a) {
     return 0;
 }
 
+// The safety net (tools/recomp.py alt_starts / fallback_fns): an address that is no function entry
+// may still be a place where code was translated - a function the discovery merged into the one
+// before it, or bytes only a straight-line decode reached. The function holding it is entered there
+// (rt_alt_pc picks the label). Each such address is reported once, in game.log and in
+// untranslated.txt beside the game, for tools/extra_entries.txt.
+uint32_t rt_alt_pc;
+
+static guest_fn_t rt_alt(uint32_t a) {
+    int lo = 0, hi = GUEST_NALTS - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (GUEST_ALTS[mid].addr == a) {
+            static uint32_t seen[256];
+            static int nseen;
+            int k = 0;
+            while (k < nseen && seen[k] != a) k++;
+            if (k == nseen && nseen < 256) {
+                seen[nseen++] = a;
+                fprintf(stderr, "untranslated entry %08x (reached from %08x): run by the safety net; add it to "
+                        "tools/extra_entries.txt\n", a, rt_fn_of[rt_tidx]);
+                FILE *f = fopen("untranslated.txt", "a");
+                if (f) { fprintf(f, "%x\n", a); fclose(f); }
+            }
+            rt_alt_pc = a;
+            return GUEST_ALTS[mid].fn;
+        }
+        if (GUEST_ALTS[mid].addr < a) lo = mid + 1; else hi = mid - 1;
+    }
+    return 0;
+}
+
 void rt_call(uint32_t target, uint32_t ret) {
     PUSH32(ret);
     if (target >= MAGIC_BASE) { host_invoke(target); return; }
     guest_fn_t f = rt_lookup(target);
+    if (!f) f = rt_alt(target);
     if (!f) rt_fatal("call to unknown address %08x (return %08x): add it to tools/extra_entries.txt", target, ret);
     f();
 }
@@ -40,6 +72,7 @@ void rt_call(uint32_t target, uint32_t ret) {
 void rt_jump(uint32_t target) {
     if (target >= MAGIC_BASE) { host_invoke(target); return; }
     guest_fn_t f = rt_lookup(target);
+    if (!f) f = rt_alt(target);
     if (!f) rt_fatal("jump to unknown address %08x: add it to tools/extra_entries.txt", target);
     f();
 }

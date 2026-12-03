@@ -10,6 +10,18 @@ translation's docs (third_party/persona-translation/docs) usually describe the s
   PS1 loads to `0x80180000` lands at `0x7e4ff0`.
 - Guest memory in the runtime is a flat 512 MB array; see runtime/rt.h for the layout.
 
+## Recompilation coverage
+- tools/discover.py finds functions from the entry point, calls, switch tables, code addresses in
+  the data (a start after padding, after a jump table's last address, or - in a last pass - any
+  16-aligned address outside decoded code), and tools/extra_entries.txt. Missed functions crashed
+  with "call/jump to unknown address".
+- Safety net (tools/recomp.py alt_starts / fallback_fns, runtime/rt.c rt_alt): every function can
+  also be entered where another may begin unseen (after ret / jmp / int3, after padding, after a
+  gap), and the few code bytes no function decodes are emitted as fallback blocks enterable at any
+  instruction (gen/code_fallback.c, table gen/alts.c). A jump to such an address runs it and is
+  logged once ("untranslated entry", game.log and untranslated.txt beside the game): put the
+  address in tools/extra_entries.txt. P1_RECOMP_DROP=addr,... leaves functions out to test it.
+
 ## Startup
 - WinMain `0x540210`: FindWindow("ClassPersona"), CoInitialize, settings (`0x532df0`, registry
   `HKLM\SOFTWARE\ASCII Corp.\Persona`, values Key_1..14, GUID, AutoSelect, SEVol, BGMVol,

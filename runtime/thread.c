@@ -15,6 +15,8 @@ struct cpu_state {
 
 struct gthread {
     uint32_t id, teb, handle;
+    int slot;                       // index in threads[] / rt_fn_of[], reused once a thread finishes
+    uint32_t stack_size;
     struct cpu_state st;
     SDL_Condition *turn;
     int finished, terminate;
@@ -33,6 +35,9 @@ static uint64_t slice_start;     // when the running thread got the CPU
 static SDL_AtomicInt wakers;
 static struct gthread *running;
 static struct gthread *queue_head, *queue_tail;
+// Slots: a finished thread's slot, guest stack and TEB go to the next thread created (the game
+// starts short-lived threads all the time; 64 slots ran out after a long session). The finished
+// thread's own record stays, so a handle the game still holds keeps reporting it finished.
 static struct gthread *threads[64];
 static int nthreads;
 static uint32_t next_id = 0x100;
@@ -51,8 +56,8 @@ static void load(const struct cpu_state *s) {
     FPU_TOP = s->top; FPU_C0 = s->c0; FPU_C1 = s->c1; FPU_C2 = s->c2; FPU_C3 = s->c3; FPU_CW = s->cw;
 }
 
-static uint32_t make_teb(uint32_t stack_top, uint32_t stack_size, uint32_t id) {
-    uint32_t teb = TEB_ADDR + 0x1000u * (uint32_t)nthreads;
+static uint32_t make_teb(uint32_t stack_top, uint32_t stack_size, uint32_t id, int slot) {
+    uint32_t teb = TEB_ADDR + 0x1000u * (uint32_t)slot;
     memset(MEM + teb, 0, 0x1000);
     WR32(teb + 0x00, 0xffffffffu);        // SEH chain: end
     WR32(teb + 0x04, stack_top);
@@ -167,7 +172,7 @@ static int watchdog(void *arg) {
     for (;;) {
         SDL_Delay((uint32_t)(secs > 0 ? secs : 5) * 1000u);
         fprintf(stderr, "watchdog: running t%x;", running ? running->id : 0);
-        for (int k = 0; k < nthreads; k++) fprintf(stderr, " t%x@%08x%s", threads[k]->id, rt_fn_of[threads[k]->id - 0x100],
+        for (int k = 0; k < nthreads; k++) fprintf(stderr, " t%x@%08x%s", threads[k]->id, rt_fn_of[threads[k]->slot],
                                                    threads[k]->finished ? "(done)" : "");
         fprintf(stderr, " pending=%d queue:", rt_switch_pending);
         for (struct gthread *q = queue_head; q; q = q->next_wait) fprintf(stderr, " t%x", q->id);
@@ -184,7 +189,8 @@ void thread_init_main(void) {
     struct gthread *t = calloc(1, sizeof *t);
     t->id = next_id++;
     t->turn = SDL_CreateCondition();
-    t->teb = make_teb(STACK_TOP, 0x200000u, t->id);
+    t->slot = nthreads;
+    t->teb = make_teb(STACK_TOP, 0x200000u, t->id, t->slot);
     threads[nthreads++] = t;
     running = t;
     rt_tidx = 0;
@@ -195,7 +201,7 @@ void thread_init_main(void) {
 
 static int thread_main(void *arg) {
     struct gthread *t = arg;
-    rt_tidx = (int)(t->id - 0x100);
+    rt_tidx = t->slot;
     extern void rt_crash_thread(void);
     rt_crash_thread();                          // crashlog.c
     SDL_LockMutex(gil);
@@ -214,14 +220,25 @@ static int thread_main(void *arg) {
 
 // ---------------------------------------------------------------- API
 DEF(CreateThread) {
-    if (nthreads == 64) rt_fatal("too many guest threads");
     struct gthread *t = calloc(1, sizeof *t);
     uint32_t size = a[1] ? (a[1] + 0xffffu) & ~0xffffu : 0x100000u;
     t->id = next_id++;
     t->turn = SDL_CreateCondition();
-    t->stack_top = next_stack;
-    next_stack -= size + 0x10000u;
-    t->teb = make_teb(t->stack_top, size, t->id);
+    int slot = -1;
+    for (int k = 1; k < nthreads && slot < 0; k++)          // a finished thread's slot with stack enough
+        if (threads[k]->finished && threads[k]->stack_size >= size) slot = k;
+    if (slot >= 0) {
+        t->stack_top = threads[slot]->stack_top;
+        size = threads[slot]->stack_size;
+    } else {
+        if (nthreads == 64) rt_fatal("too many guest threads (64 running at once)");
+        slot = nthreads++;
+        t->stack_top = next_stack;
+        next_stack -= size + 0x10000u;
+    }
+    t->slot = slot;
+    t->stack_size = size;
+    t->teb = make_teb(t->stack_top, size, t->id, slot);
     t->entry = a[2];
     t->param = a[3];
     memset(&t->st, 0, sizeof t->st);
@@ -229,7 +246,7 @@ DEF(CreateThread) {
     t->st.fs = t->teb;
     t->st.cw = 0x027f;
     t->st.fk = K_LOGIC; t->st.fsz = 32;
-    threads[nthreads++] = t;
+    threads[slot] = t;
     t->handle = handle_new(H_THREAD, t);
     if (a[5]) WR32(a[5], t->id);
     if (rt_trace) fprintf(stderr, "CreateThread entry=%08x param=%08x -> id %x\n", a[2], a[3], t->id);
