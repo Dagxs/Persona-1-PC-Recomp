@@ -1,5 +1,5 @@
 // Discord status ("Rich Presence"): what the player is doing, shown on their Discord profile.
-// The Discord desktop app listens on a local named pipe (\\.\pipe\discord-ipc-0..9); a client
+// The Discord desktop app listens on a local named pipe or socket (discord-ipc-0..9); a client
 // sends a handshake with the application's id, then SET_ACTIVITY frames. Each frame is
 // {u32 opcode, u32 length, JSON}. Everything runs on its own thread, so the game never waits on
 // it, and nothing happens when Discord is not running (it retries now and then) or when the
@@ -21,41 +21,88 @@
 // <windows.h> defines LANG_ENGLISH as a Windows language id: keep the game's own value
 static const int game_english = LANG_ENGLISH;
 
+// The connection: a named pipe on Windows, a Unix socket ($XDG_RUNTIME_DIR/discord-ipc-N, also
+// inside the Flatpak and Snap Discord's own folders) elsewhere.
 #ifdef _WIN32
 #include <windows.h>
-
 static HANDLE pipe = INVALID_HANDLE_VALUE;
-
-static int send_frame(uint32_t op, const char *json) {
-    uint32_t len = (uint32_t)strlen(json);
-    uint8_t hdr[8];
-    memcpy(hdr, &op, 4); memcpy(hdr + 4, &len, 4);
-    DWORD w;
-    if (!WriteFile(pipe, hdr, 8, &w, NULL) || w != 8 || !WriteFile(pipe, json, len, &w, NULL) || w != len) {
-        CloseHandle(pipe); pipe = INVALID_HANDLE_VALUE;
-        return 0;
-    }
-    return 1;
-}
-
-static void drain(void) {                  // Discord's replies: read and dropped, so the pipe never fills
-    DWORD avail = 0, r;
-    char buf[1024];
-    while (pipe != INVALID_HANDLE_VALUE && PeekNamedPipe(pipe, NULL, 0, NULL, &avail, NULL) && avail)
-        if (!ReadFile(pipe, buf, avail < sizeof buf ? avail : sizeof buf, &r, NULL)) { CloseHandle(pipe); pipe = INVALID_HANDLE_VALUE; }
-}
-
-static int connect_discord(void) {
+static int conn_is_open(void) { return pipe != INVALID_HANDLE_VALUE; }
+static void conn_close(void) { if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe); pipe = INVALID_HANDLE_VALUE; }
+static int conn_open(void) {
     for (int k = 0; k < 10 && pipe == INVALID_HANDLE_VALUE; k++) {
         char name[64];
         snprintf(name, sizeof name, "\\\\.\\pipe\\discord-ipc-%d", k);
         pipe = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     }
-    if (pipe == INVALID_HANDLE_VALUE) return 0;
+    return conn_is_open();
+}
+static int conn_write(const void *p, uint32_t n) { DWORD w; return WriteFile(pipe, p, n, &w, NULL) && w == n; }
+static void conn_drain(void) {             // Discord's replies: read and dropped, so the pipe never fills
+    DWORD avail = 0, r;
+    char buf[1024];
+    while (pipe != INVALID_HANDLE_VALUE && PeekNamedPipe(pipe, NULL, 0, NULL, &avail, NULL) && avail)
+        if (!ReadFile(pipe, buf, avail < sizeof buf ? avail : sizeof buf, &r, NULL)) conn_close();
+}
+static unsigned long my_pid(void) { return (unsigned long)GetCurrentProcessId(); }
+#else
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+static int sock = -1;
+static int conn_is_open(void) { return sock >= 0; }
+static void conn_close(void) { if (sock >= 0) close(sock); sock = -1; }
+static int conn_open(void) {
+    const char *base = getenv("XDG_RUNTIME_DIR");
+    if (!base) base = getenv("TMPDIR");
+    if (!base) base = "/tmp";
+    static const char *const sub[] = { "", "/app/com.discordapp.Discord", "/snap.discord", "/.flatpak/dev.vencord.Vesktop/xdg-run" };
+    for (int d = 0; d < 4 && sock < 0; d++)
+        for (int k = 0; k < 10 && sock < 0; k++) {
+            struct sockaddr_un a = { .sun_family = AF_UNIX };
+            snprintf(a.sun_path, sizeof a.sun_path, "%s%s/discord-ipc-%d", base, sub[d], k);
+            int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+            if (fd < 0) return 0;
+            if (connect(fd, (struct sockaddr *)&a, sizeof a) == 0) sock = fd; else close(fd);
+        }
+    return conn_is_open();
+}
+static int conn_write(const void *p, uint32_t n) {
+    const char *c = p;
+    while (n) {
+        ssize_t w = send(sock, c, n, MSG_NOSIGNAL);
+        if (w <= 0) return 0;
+        c += w; n -= (uint32_t)w;
+    }
+    return 1;
+}
+static void conn_drain(void) {
+    char buf[1024];
+    for (;;) {
+        ssize_t r = recv(sock, buf, sizeof buf, MSG_DONTWAIT);
+        if (r > 0) continue;
+        if (r == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) conn_close();
+        return;
+    }
+}
+static unsigned long my_pid(void) { return (unsigned long)getpid(); }
+#endif
+
+static int send_frame(uint32_t op, const char *json) {
+    uint32_t len = (uint32_t)strlen(json);
+    uint8_t hdr[8];
+    memcpy(hdr, &op, 4); memcpy(hdr + 4, &len, 4);
+    if (!conn_write(hdr, 8) || !conn_write(json, len)) { conn_close(); return 0; }
+    return 1;
+}
+
+static int connect_discord(void) {
+    if (!conn_open()) return 0;
     if (!send_frame(0, "{\"v\":1,\"client_id\":\"" APP_ID "\"}")) return 0;
     SDL_Delay(200);
-    drain();
-    return pipe != INVALID_HANDLE_VALUE;
+    conn_drain();
+    return conn_is_open();
 }
 
 // Where the player is: the map layers the frame draws (GsSortFastBg, seen by vwf_menu.c sf_sort)
@@ -99,16 +146,16 @@ static int discord_thread(void *arg) {
         battle = movie = samples = 0;
         last_send = t;
         if (!cfg.discord) {
-            if (pipe != INVALID_HANDLE_VALUE) { CloseHandle(pipe); pipe = INVALID_HANDLE_VALUE; sent = NULL; }
+            if (conn_is_open()) { conn_close(); sent = NULL; }
             continue;
         }
-        if (pipe == INVALID_HANDLE_VALUE) {
+        if (!conn_is_open()) {
             if (last_try && t - last_try < 30000) continue;            // Discord not running: try again later
             last_try = t;
             sent = NULL;
             if (!connect_discord()) continue;
         }
-        drain();
+        conn_drain();
         if (scene == sent) continue;
         char json[768];
         snprintf(json, sizeof json,
@@ -116,7 +163,7 @@ static int discord_thread(void *arg) {
                  "\"details\":\"%s\",\"state\":\"%s\",\"timestamps\":{\"start\":%lld},"
                  "\"assets\":{\"large_image\":\"cover\",\"large_text\":\"Megami Ibunroku Persona (PC, 1999)\"}}},"
                  "\"nonce\":\"%d\"}",
-                 (unsigned long)GetCurrentProcessId(), scene,
+                 my_pid(), scene,
                  cfg.language == game_english ? "English" : "Japanese", start, ++nonce);
         if (send_frame(1, json)) {
             sent = scene;
@@ -130,6 +177,3 @@ void discord_start(void) {
     SDL_Thread *t = SDL_CreateThread(discord_thread, "discord", NULL);
     if (t) SDL_DetachThread(t);
 }
-#else
-void discord_start(void) {}
-#endif

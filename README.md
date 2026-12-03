@@ -22,7 +22,7 @@ This is an unofficial fan project, not affiliated with or endorsed by Atlus, SEG
 
 ## Build
 Needs Python 3 with `pefile` and `capstone`, clang, CMake, Ninja and SDL3
-(on Windows: MSYS2 `mingw-w64-clang-x86_64-sdl3`).
+(on Windows: MSYS2 `mingw-w64-clang-x86_64-sdl3`; on Linux: your distribution's `sdl3` package).
 
     python -I tools/extract_disc.py "path/to/Persona.cue" data/cd     # disc files + data/Persona.exe
     python -I tools/recomp.py data/Persona.exe gen                    # x86 -> C
@@ -30,16 +30,27 @@ Needs Python 3 with `pefile` and `capstone`, clang, CMake, Ninja and SDL3
     cmake --build build
     play.bat                                                          # or ./build/persona1.exe
 
+On Linux, build into `build-linux` (so one folder can hold both builds) and start it with `play.sh`:
+
+    cmake -S . -B build-linux -G Ninja -DCMAKE_C_COMPILER=clang
+    cmake --build build-linux
+    ./play.sh
+
+Both builds read the same `data/` and share the same `save/` folder. On Linux the game's file
+names are matched without regard to case, as on Windows, and the Discord status reaches the
+Discord app through its socket in `$XDG_RUNTIME_DIR`.
+
 `extract_disc.py` accepts a `.cue`, a raw `.bin` or an `.iso`; `recomp.py` needs the extracted
 `Persona.exe`.
 
 ## Installing the game files
 The disc never has to be mounted. The game reads its files from a `data/` folder: the one in the
 working directory or next to the program if present (as after the build steps above), otherwise
-a per-user folder (`%APPDATA%\Persona1Recomp\Persona1\` on Windows). If no game files are
+a per-user folder (`%APPDATA%\Persona1Recomp\Persona1\` on Windows,
+`~/.local/share/Persona1Recomp/Persona1/` on Linux). If no game files are
 found, the launcher offers **Install from disc image...**: pick your `.cue`, `.bin` or `.iso` and
 it copies the disc's files there (about 630 MB) after checking that its `Persona.exe` is the
-version the build was made from. Without a window: `persona1.exe --install path/to/disc.cue`.
+version the build was made from. Without a window: `persona1.exe --install path/to/disc.cue` (`persona1 --install ...` on Linux).
 Saves and `settings.ini` go in the matching `save/` folder.
 
 ## What works

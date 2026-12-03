@@ -6,7 +6,11 @@ if(NOT EXISTS ${CMAKE_SOURCE_DIR}/gen/table.c)
   message(FATAL_ERROR "gen/ is missing: run  python -I tools/recomp.py data/Persona.exe gen")
 endif()
 
-set(SDL3_ROOT "C:/msys64/clang64" CACHE PATH "SDL3 install prefix")
+if(WIN32)
+  set(SDL3_ROOT "C:/msys64/clang64" CACHE PATH "SDL3 install prefix")
+else()
+  set(SDL3_ROOT "/usr" CACHE PATH "SDL3 install prefix")
+endif()
 find_path(SDL3_INCLUDE SDL3/SDL.h HINTS ${SDL3_ROOT}/include)
 find_library(SDL3_LIB NAMES SDL3 SDL3.dll HINTS ${SDL3_ROOT}/lib)
 

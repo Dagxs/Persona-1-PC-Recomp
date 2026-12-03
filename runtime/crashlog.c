@@ -79,6 +79,106 @@ void rt_crash_install(void) {
     tee_stderr();
 }
 #else
-void rt_crash_install(void) {}
-void rt_crash_thread(void) {}
+// Linux and the like: the same with signals. A fatal signal writes crash.log (on an alternate
+// stack, so a stack overflow is caught too) and then ends the program as the signal would have;
+// stderr goes to game.log as well as to the terminal (or to game.log alone when there is none,
+// as when the game is started from a file manager).
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+void rt_guest_state(FILE *f);       // rt.c
+
+static void on_crash(int sig, siginfo_t *si, void *ctx) {
+    FILE *f = fopen("crash.log", "w");
+    if (f) {
+        Dl_info di;
+        void *at = 0;                                // where it happened
+#if defined(__x86_64__) && defined(REG_RIP)
+        at = (void *)((ucontext_t *)ctx)->uc_mcontext.gregs[REG_RIP];
+#else
+        (void)ctx;
+#endif
+        fprintf(f, "CRASH: signal %d (%s)", sig, strsignal(sig));
+        if (sig == SIGSEGV || sig == SIGBUS) fprintf(f, " at address %p", si->si_addr);
+        if (at && dladdr(at, &di) && di.dli_fbase) fprintf(f, ", at persona1+%llx",
+                                                     (unsigned long long)((uintptr_t)at - (uintptr_t)di.dli_fbase));
+        fprintf(f, "\n");
+        rt_guest_state(f);
+        fclose(f);
+    }
+    fprintf(stderr, "CRASH: signal %d (%s); see crash.log\n", sig, strsignal(sig));
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+// every thread: a stack of its own for the handler
+void rt_crash_thread(void) {
+    stack_t ss = { .ss_size = 256 * 1024, .ss_flags = 0 };
+    ss.ss_sp = malloc(ss.ss_size);
+    if (ss.ss_sp) sigaltstack(&ss, NULL);
+}
+
+static int tee_from, tee_term;
+static FILE *tee_log;
+static pthread_t tee_thread;
+static void *tee(void *arg) {
+    (void)arg;
+    char buf[4096];
+    ssize_t n;
+    while ((n = read(tee_from, buf, sizeof buf)) > 0) {
+        if (tee_term >= 0 && write(tee_term, buf, (size_t)n) < 0) tee_term = -1;
+        fwrite(buf, 1, (size_t)n, tee_log);
+        fflush(tee_log);
+    }
+    return 0;
+}
+
+// at exit: the last lines (a fatal error's) reach game.log before the copying thread goes
+static void tee_flush(void) {
+    fflush(stderr);
+    close(STDERR_FILENO);
+    pthread_join(tee_thread, NULL);
+}
+
+static void tee_stderr(void) {
+    if (!isatty(STDERR_FILENO)) {
+        // started without a terminal (a file manager, a desktop entry): game.log alone. Output
+        // already sent to a file (the tests' logs) stays where it is.
+        struct stat st;
+        if (fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode)) return;
+        if (freopen("game.log", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+        return;
+    }
+    tee_log = fopen("game.log", "w");
+    if (!tee_log) return;
+    int p[2];
+    if (pipe(p) < 0) return;
+    tee_term = dup(STDERR_FILENO);
+    tee_from = p[0];
+    if (dup2(p[1], STDERR_FILENO) < 0) return;
+    close(p[1]);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    if (!pthread_create(&tee_thread, NULL, tee, NULL)) atexit(tee_flush);
+}
+
+void rt_crash_install(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = on_crash;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };
+    for (int k = 0; k < 5; k++) sigaction(sigs[k], &sa, NULL);
+    rt_crash_thread();
+    tee_stderr();
+}
 #endif
